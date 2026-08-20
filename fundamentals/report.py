@@ -352,7 +352,15 @@ def _section_valuation(a: dict, figs: dict, chart) -> str:
                      f'<tbody>{rows}</tbody></table></div>'
                      f'<div class="chart">{chart(figs["multiples"])}</div>')
 
+    reit_note = ""
+    if a["applicability"].get("is_reit"):
+        reit_note = ('<div class="note"><b>กิจการนี้เป็น REIT</b> — การซื้ออสังหาริมทรัพย์ถูกบันทึก'
+                     'ในกิจกรรมลงทุน ไม่ใช่ capex ปกติ Free Cash Flow ที่คำนวณได้จึงสูงกว่าเงินสดที่'
+                     'จ่ายผู้ถือหุ้นได้จริง และมูลค่า DCF ด้านล่างจะดูสูงเกินจริง '
+                     'มาตรฐานของ REIT คือ FFO/AFFO และ Dividend Discount Model '
+                     'ซึ่งข้อมูลชุดนี้ไม่มีให้ — ให้ถือว่าตัวเลขนี้เป็นเพดานบน ไม่ใช่เป้าหมาย</div>')
     return f"""<h2>การประเมินมูลค่า (DCF)</h2>
+{reit_note}
 {cap_note}
 <div class="grid">{cards}</div>
 <p class="sub">FCF ตั้งต้นใช้ฐาน: {esc(dcf["base_fcf_label"])} · ที่มาการเติบโต: {esc(dcf["growth_source"])}</p>

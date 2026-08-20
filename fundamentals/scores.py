@@ -281,6 +281,10 @@ def _band(value, thresholds, points, higher_is_better=True):
 
 def health_score(info: dict, stmts: dict, ratios: dict, f_score: dict, z_score: dict) -> dict:
     """0-100 composite. Weighting differs for banks, which lack FCF and WC."""
+    if m.is_fund(info):
+        return {"score": None, "grade": "-", "is_fund": True, "pillars": {},
+                "verdict": "กองทุนและ ETF ไม่มีงบการเงินของตัวเอง จึงให้คะแนนไม่ได้",
+                "is_financial": False}
     financial = m.is_financial(info, stmts)
     prof, lev, liq, grw = ratios["profitability"], ratios["leverage"], ratios["liquidity"], ratios["growth"]
     pillars = {}
@@ -385,7 +389,8 @@ def risk_flags(info: dict, stmts: dict, ratios: dict, z_score: dict, m_score: di
         add("amber", f"Current ratio {liq['current_ratio']:.2f} — สินทรัพย์หมุนเวียนน้อยกว่าหนี้ระยะสั้น")
     if grw["revenue_yoy"] is not None and grw["revenue_yoy"] < 0:
         add("amber", f"รายได้ปีล่าสุดหดตัว {grw['revenue_yoy']:.1%}")
-    if not financial and prof["fcf_to_net_income"] is not None and prof["fcf_to_net_income"] < 0.6:
+    reit = m.is_reit(info)
+    if not (financial or reit) and prof["fcf_to_net_income"] is not None and prof["fcf_to_net_income"] < 0.6:
         add("amber", f"FCF เป็นแค่ {prof['fcf_to_net_income']:.0%} ของกำไรสุทธิ — กำไรอาจเป็นรายการค้างรับ")
     if z_score.get("available") and z_score.get("color") == "bad":
         add("red", f"Altman Z = {z_score['score']:.2f} — อยู่ในโซนเสี่ยงล้มละลาย")
@@ -398,6 +403,10 @@ def risk_flags(info: dict, stmts: dict, ratios: dict, z_score: dict, m_score: di
         years = len(shares) - 1
         if change > 0.02 * years:
             add("amber", f"จำนวนหุ้นเพิ่มขึ้น {change:.1%} ใน {years} ปี — ผู้ถือหุ้นเดิมถูก dilute")
+
+    if reit:
+        add("amber", "REIT — Free Cash Flow ไม่สะท้อนเงินที่ใช้ซื้ออสังหาริมทรัพย์ "
+                     "ควรประเมินด้วย FFO/AFFO และดูอัตราจ่ายปันผลต่อ AFFO แทน")
 
     if financial:
         eta = lev["equity_to_assets"]

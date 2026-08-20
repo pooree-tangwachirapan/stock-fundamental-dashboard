@@ -183,6 +183,15 @@ if not bundle.get("ok"):
                "ลองกดล้างแคชแล้วรอสักครู่")
     st.stop()
 
+if bundle["info"].get("quoteType", "").upper() in ("ETF", "MUTUALFUND", "INDEX",
+                                                   "CURRENCY", "CRYPTOCURRENCY", "FUTURE"):
+    st.warning(f"**{bundle['info'].get('longName') or ticker}** เป็น "
+               f"{bundle['info'].get('quoteType')} ไม่ใช่หุ้นรายตัว")
+    st.markdown("กองทุนและ ETF ไม่ได้ยื่นงบการเงินของตัวเอง — ไม่มีรายได้ กำไร หนี้ "
+                "หรือกระแสเงินสดให้วิเคราะห์ เครื่องมือนี้จึงใช้กับหุ้นรายตัวเท่านั้น")
+    st.markdown("ถ้าอยากดู ETF ให้ไล่ดูหุ้นที่เป็นส่วนประกอบภายในกองแทน")
+    st.stop()
+
 A = an.analyse(bundle, ASSUMPTIONS)
 FIGS = charts.build_all(A)
 info, snap, health, dcf, cur = A["info"], A["snapshot"], A["health"], A["dcf"], A["currency"]
@@ -210,12 +219,17 @@ with st.expander("📥 บันทึกรายงานฉบับเต็
     st.caption("ไฟล์เดียวจบ เปิดได้โดยไม่ต้องต่อเน็ต ส่งต่อหรือเก็บไว้อ่านย้อนหลังได้")
     if st.button("สร้างรายงาน", width="stretch"):
         with st.spinner("กำลังประกอบรายงาน..."):
-            html = rp.build_report(A, FIGS, macro, inline_plotly=True)
+            st.session_state["report_html"] = rp.build_report(A, FIGS, macro, inline_plotly=True)
+            st.session_state["report_ticker"] = ticker
+    # Held in session state: st.download_button triggers a rerun, and a button
+    # built inside the generate branch would vanish on that rerun.
+    if st.session_state.get("report_ticker") == ticker and st.session_state.get("report_html"):
+        html = st.session_state["report_html"]
+        st.success(f"พร้อมแล้ว — ขนาดไฟล์ {len(html) / 1024 / 1024:.1f} MB")
         st.download_button(
             "⬇️ ดาวน์โหลด", data=html.encode("utf-8"),
             file_name=f"{ticker}_fundamental_{datetime.now():%Y-%m-%d}.html",
             mime="text/html", width="stretch")
-        st.success(f"พร้อมแล้ว — ขนาดไฟล์ {len(html) / 1024 / 1024:.1f} MB")
 
 TABS = st.tabs(["📊 ภาพรวม", "🏢 บริษัทและสินค้า", "📅 งบและประมาณการ",
                 "🛡️ ความแข็งแกร่ง", "💰 กำไร", "🧮 DCF", "🔄 Reverse DCF",
@@ -243,6 +257,8 @@ with TABS[0]:
         head("คะแนนสุขภาพงบการเงิน")
         show(FIGS["health_gauge"])
         st.markdown(f'<div class="verdict"><b>{health["verdict"]}</b></div>', unsafe_allow_html=True)
+        if A["applicability"].get("is_reit"):
+            st.caption("⚠️ REIT — ดูคำเตือนเรื่องการประเมินมูลค่าในแท็บ DCF และกำไร")
         if health["is_financial"]:
             st.caption("ใช้เกณฑ์สำหรับสถาบันการเงิน — วัดความหนาของทุนแทนสภาพคล่องและ FCF")
     with col2:
@@ -428,7 +444,8 @@ with TABS[3]:
         st.markdown(f"### {z['score']:.2f} "
                     f'<span class="badge {badge}">{z["zone"]}</span>', unsafe_allow_html=True)
         st.caption(f"{z['variant']} · ต่ำกว่า {z['thresholds'][0]} = เสี่ยง, "
-                   f"สูงกว่า {z['thresholds'][1]} = ปลอดภัย")
+                   f"สูงกว่า {z['thresholds'][1]} = ปลอดภัย · "
+                   f"คำนวณจากงบปีล่าสุดตามนิยามดั้งเดิมของ Altman (ต่างจากการ์ดด้านบนที่ใช้ TTM)")
         frame(pd.DataFrame(z["components"]).rename(columns={
             "label": "องค์ประกอบ", "value": "ค่า", "weight": "น้ำหนัก", "contribution": "ผลรวม"}))
     else:
@@ -456,6 +473,9 @@ with TABS[3]:
 with TABS[4]:
     prof, dup, grw, sy = (A["ratios"]["profitability"], A["ratios"]["dupont"],
                           A["ratios"]["growth"], A["shareholder_yield"])
+    if A["applicability"].get("is_reit"):
+        st.info("REIT มีค่าเสื่อมราคาสูงมากตามลักษณะธุรกิจ ทำให้กำไรสุทธิและ EPS ต่ำกว่า "
+                "ความสามารถจ่ายเงินสดจริง — P/E ของ REIT จึงดูแพงเสมอ ควรดู FFO/AFFO ประกอบ")
     metric_row([
         ("รายได้", fmt.big(prof["revenue"], cur), fmt.signed_pct(grw["revenue_yoy"])),
         ("กำไรสุทธิ", fmt.big(prof["net_income"], cur), fmt.signed_pct(grw["net_income_yoy"])),
@@ -479,7 +499,14 @@ with TABS[4]:
     show(FIGS["fcf_vs_income"])
     if prof["fcf_to_net_income"] is not None:
         ratio_txt = fmt.pct(prof["fcf_to_net_income"])
-        if prof["fcf_to_net_income"] >= 0.9:
+        if A["applicability"].get("is_reit"):
+            # A REIT clears 300% here purely because depreciation depresses net
+            # income and property purchases sit outside capex - praising it as
+            # "great cash conversion" would be reading an accounting artefact.
+            st.info(f"FCF คิดเป็น {ratio_txt} ของกำไรสุทธิ — ตัวเลขสูงผิดปกตินี้เป็นลักษณะปกติของ REIT "
+                    "เพราะค่าเสื่อมราคากดกำไรสุทธิลง และเงินที่ใช้ซื้ออสังหาฯ ไม่ถูกนับเป็น capex "
+                    "จึงไม่ได้แปลว่าคุณภาพกำไรดีเป็นพิเศษ")
+        elif prof["fcf_to_net_income"] >= 0.9:
             st.success(f"FCF คิดเป็น {ratio_txt} ของกำไรสุทธิ — กำไรแปลงเป็นเงินสดได้ดี")
         elif prof["fcf_to_net_income"] >= 0.6:
             st.warning(f"FCF คิดเป็น {ratio_txt} ของกำไรสุทธิ — ยังพอรับได้แต่ควรติดตาม")
@@ -538,6 +565,12 @@ with TABS[4]:
 
 with TABS[5]:
     w = A["wacc"]
+    if A["applicability"].get("is_reit"):
+        st.warning("**กิจการนี้เป็น REIT** — การซื้ออสังหาริมทรัพย์ของ REIT ถูกบันทึกใน "
+                   "กิจกรรมลงทุน ไม่ใช่ capex ปกติ ทำให้ Free Cash Flow ที่คำนวณได้ "
+                   "**สูงกว่าเงินสดที่จ่ายผู้ถือหุ้นได้จริง** และมูลค่า DCF ด้านล่างจะดูสูงเกินจริง "
+                   "มาตรฐานของ REIT คือประเมินด้วย FFO/AFFO และ Dividend Discount Model "
+                   "ซึ่งข้อมูลชุดนี้ไม่มีให้ — ให้ถือว่าตัวเลข DCF เป็นเพดานบน ไม่ใช่เป้าหมาย")
     if not dcf.get("ok"):
         st.warning(dcf.get("reason") or "ประเมิน DCF ไม่ได้สำหรับกิจการนี้")
     else:

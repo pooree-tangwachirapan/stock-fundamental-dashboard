@@ -229,24 +229,49 @@ def is_financial(info: dict, stmts: dict) -> bool:
     return False
 
 
+FUND_TYPES = {"ETF", "MUTUALFUND", "INDEX", "CURRENCY", "CRYPTOCURRENCY", "FUTURE"}
+REIT_WORDS = ("reit", "real estate investment trust")
+
+
+def is_fund(info: dict) -> bool:
+    """ETFs and funds file no financial statements - none of this applies."""
+    return (info.get("quoteType") or "").upper() in FUND_TYPES
+
+
+def is_reit(info: dict) -> bool:
+    """REITs buy property through investing activities, so reported free cash
+    flow ignores their real capital spending and overstates distributable cash.
+    """
+    sector = (info.get("sector") or "").strip()
+    industry = (info.get("industry") or "").lower()
+    long_name = (info.get("longName") or "").lower()
+    if sector == "Real Estate" and any(w in industry for w in REIT_WORDS):
+        return True
+    return any(w in long_name for w in REIT_WORDS) or "reit" in industry
+
+
 def applicability(info: dict, stmts: dict) -> dict:
     """Flags the UI uses to hide models instead of printing garbage."""
     inc = stmts.get("income", pd.DataFrame())
     bs = stmts.get("balance", pd.DataFrame())
     cf = stmts.get("cashflow", pd.DataFrame())
-    financial = is_financial(info, stmts)
+    fund = is_fund(info)
+    financial = (not fund) and is_financial(info, stmts)
+    reit = (not fund) and is_reit(info)
     fcf = Basis(stmts).fcf()
     if fcf is None:
         fcf = get_fcf(cf)
     return {
+        "is_fund": fund,
+        "is_reit": reit,
         "is_financial": financial,
         "has_working_capital": pick(bs, CURRENT_ASSETS) is not None and pick(bs, CURRENT_LIAB) is not None,
         "has_ebit": get_ebit(inc) is not None,
         "fcf": fcf,
         "fcf_positive": fcf is not None and fcf > 0,
         # A DCF on bank cash flow, or on a negative base FCF, is meaningless.
-        "dcf_standard": (not financial) and fcf is not None and fcf > 0,
-        "altman": not financial,
+        "dcf_standard": (not financial) and (not fund) and fcf is not None and fcf > 0,
+        "altman": not (financial or fund),
         "years_of_data": len(inc.columns) if not inc.empty else 0,
     }
 

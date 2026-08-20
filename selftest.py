@@ -6,6 +6,8 @@ Self-test across the four cases that break naive fundamental dashboards.
     JPM   a bank - no working capital, no EBIT, meaningless FCF
     RIVN  loss maker - negative FCF must switch the DCF to revenue-path mode
     KO    mature, leveraged, dividend payer
+    O     a REIT - free cash flow overstates distributable cash
+    SPY   an ETF - files no statements at all
 
 Run:  python selftest.py [TICKER ...]
 """
@@ -18,7 +20,7 @@ warnings.filterwarnings("ignore")
 from fundamentals import analysis as an
 from fundamentals import datasource as ds
 
-DEFAULT = ["AAPL", "NVDA", "JPM", "RIVN", "KO"]
+DEFAULT = ["AAPL", "NVDA", "JPM", "RIVN", "KO", "O", "SPY"]
 
 
 def check(symbol: str) -> bool:
@@ -35,6 +37,8 @@ def check(symbol: str) -> bool:
     print("=" * 66)
     print(f"{symbol} — {a['info'].get('longName')} ({a['info'].get('sector')})")
     print(f"  basis        {a['basis']['flow']} / {a['basis']['balance']}")
+    kinds = [k for k in ("is_fund", "is_reit", "is_financial") if a["applicability"].get(k)]
+    print(f"  kind         {', '.join(kinds) or 'ordinary operating company'}")
     print(f"  price        {snap['price']}   mcap {snap['market_cap']}")
     print(f"  health       {health['score']} ({health['grade']}) {health['verdict']}")
     print(f"  F-Score      {f.get('score')}/{f.get('max')} " if f.get("available")
@@ -51,6 +55,11 @@ def check(symbol: str) -> bool:
         print(f"  target       {h['label']}: {h.get('bear')} / {h.get('base')} / {h.get('bull')}")
 
     # Invariants that must hold whatever the company
+    if a["applicability"]["is_fund"]:
+        if dcf.get("ok"):
+            problems.append("ran a DCF on a fund")
+        if health["score"] is not None:
+            problems.append("scored a fund that files no statements")
     if a["applicability"]["is_financial"]:
         if dcf.get("ok"):
             problems.append("ran a DCF on a financial company")

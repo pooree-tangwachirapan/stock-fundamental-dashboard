@@ -46,7 +46,10 @@ def _sec_headers() -> dict:
 
 def _neg_date(value: str):
     """Sort key that puts the newest date first within a group."""
-    return tuple(-int(part) for part in value.split("-"))
+    try:
+        return tuple(-int(part) for part in str(value).split("-"))
+    except (TypeError, ValueError):
+        return (0,)
 
 
 def _df(obj) -> pd.DataFrame:

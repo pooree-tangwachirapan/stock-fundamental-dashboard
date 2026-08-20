@@ -116,6 +116,9 @@ def cash_vs_debt(history: pd.DataFrame, cash_series: pd.Series, currency: str = 
     fig.add_bar(name="หนี้สินรวม", x=list(history.columns),
                 y=[v / unit if v is not None else None for v in debt], marker_color=RED)
     if cash_vals:
+        # Keep the series exactly as long as the x-axis: trim extra periods from
+        # the left, pad missing ones, so a bar never lands under the wrong year.
+        cash_vals = cash_vals[-len(history.columns):]
         pad = [None] * (len(history.columns) - len(cash_vals))
         fig.add_bar(name="เงินสด", x=list(history.columns),
                     y=pad + [v / unit for v in cash_vals], marker_color=GREEN)

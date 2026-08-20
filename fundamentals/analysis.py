@@ -115,7 +115,7 @@ def analyse(bundle: dict, assumptions: dict | None = None) -> dict:
     flags = sc.risk_flags(info, stmts, ratios, z_score, m_score)
 
     wacc_info = val.estimate_wacc(info, stmts, bundle["risk_free"],
-                                  cfg["erp"], cfg["wacc_override"])
+                                  cfg["erp"], cfg["wacc_override"], basis)
     wacc = wacc_info["wacc"]
 
     fcf0, fcf_basis_label = base_fcf(stmts, cfg["fcf_basis"])
@@ -128,13 +128,20 @@ def analyse(bundle: dict, assumptions: dict | None = None) -> dict:
 
     bs = stmts.get("balance", pd.DataFrame())
     inc = stmts.get("income", pd.DataFrame())
-    net_debt = m.get_net_debt(bs) or 0.0
+    # Net debt on the same most-recent-quarter basis as the ratios; the annual
+    # figure can be months stale and it comes straight off the fair value.
+    net_debt = basis.net_debt()
+    if net_debt is None:
+        net_debt = m.get_net_debt(bs) or 0.0
     shares = info.get("sharesOutstanding") or m.pick(inc, m.DILUTED_SHARES)
     price = snapshot["price"]
 
     dcf_result = {"ok": False, "reason": ""}
     dcf_mode = "none"
-    if applic["is_financial"]:
+    if applic["is_fund"]:
+        dcf_result["reason"] = ("กองทุน/ETF ไม่มีงบการเงินของตัวเอง — เครื่องมือนี้วิเคราะห์หุ้นรายตัว "
+                                "ถ้าต้องการดู ETF ให้ดูที่ส่วนประกอบภายในกองแทน")
+    elif applic["is_financial"]:
         dcf_result["reason"] = ("DCF บนกระแสเงินสดของสถาบันการเงินไม่มีความหมาย "
                                 "เพราะเงินฝากและสินเชื่อถูกนับรวมในกิจกรรมดำเนินงาน "
                                 "ให้ประเมินด้วย P/B และ ROE แทน")

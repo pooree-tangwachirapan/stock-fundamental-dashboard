@@ -31,10 +31,10 @@ PE_CEILING = 45.0        # ceiling on a company's own historical P/E in targets
 # --------------------------------------------------------------
 
 def estimate_wacc(info: dict, stmts: dict, risk_free: float,
-                  erp: float = DEFAULT_ERP, override: float | None = None) -> dict:
+                  erp: float = DEFAULT_ERP, override: float | None = None,
+                  basis=None) -> dict:
     """CAPM cost of equity blended with after-tax cost of debt at market weights."""
-    inc = stmts.get("income", pd.DataFrame())
-    bs = stmts.get("balance", pd.DataFrame())
+    b = basis or m.Basis(stmts)
 
     beta = info.get("beta")
     beta_source = "yfinance"
@@ -44,9 +44,9 @@ def estimate_wacc(info: dict, stmts: dict, risk_free: float,
 
     cost_equity = risk_free + beta * erp
 
-    debt = m.pick(bs, m.TOTAL_DEBT) or 0.0
-    interest = m.pick(inc, m.INTEREST)
-    tax = m.tax_rate(inc)
+    debt = b.bal(m.TOTAL_DEBT) or 0.0
+    interest = b.flow(m.INTEREST)
+    tax = b.tax_rate()
     cost_debt = m.div(interest, debt) if debt else None
     if cost_debt is None or not (0.005 <= cost_debt <= 0.25):
         cost_debt = risk_free + 0.015  # investment-grade-ish spread
@@ -388,7 +388,8 @@ def price_targets(info: dict, analyst: dict, stmts: dict, hist_mult: dict,
     targets = analyst.get("targets", {}) or {}
 
     # ---- Short term (0-12 months): the sell-side consensus
-    short = {"label": "ระยะสั้น (0–12 เดือน)", "method": "ราคาเป้าหมายเฉลี่ยของนักวิเคราะห์",
+    short = {"label": "ระยะสั้น (0–12 เดือน)", "years": 1,
+             "method": "ราคาเป้าหมายเฉลี่ยของนักวิเคราะห์",
              "bear": targets.get("low"), "base": targets.get("mean") or targets.get("median"),
              "bull": targets.get("high"),
              "note": f"จากนักวิเคราะห์ {info.get('numberOfAnalystOpinions') or '-'} ราย"}
@@ -410,7 +411,8 @@ def price_targets(info: dict, analyst: dict, stmts: dict, hist_mult: dict,
     if growth is not None:
         growth = float(np.clip(growth, -0.10, 0.30))
     pe_stats = hist_mult.get("summary", {}).get("P/E")
-    mid = {"label": "ระยะกลาง (3 ปี)", "method": "P/E ในอดีตของตัวเอง x EPS ที่คาดในปีที่ 3"}
+    mid = {"label": "ระยะกลาง (3 ปี)", "years": 3,
+           "method": "P/E ในอดีตของตัวเอง x EPS ที่คาดในปีที่ 3"}
     if eps_next and growth is not None and pe_stats:
         eps_3y = eps_next * (1 + growth) ** 2
         # Cap the multiple: a stock re-rated to 90x during a boom would otherwise
@@ -438,7 +440,8 @@ def price_targets(info: dict, analyst: dict, stmts: dict, hist_mult: dict,
     out["horizons"].append(mid)
 
     # ---- Long term (5 years): DCF value rolled forward to year 5
-    long = {"label": "ระยะยาว (5 ปี)", "method": "มูลค่า DCF ณ ปีที่ 5 (คิดลดกระแสเงินสดปีที่ 6 เป็นต้นไป)"}
+    long = {"label": "ระยะยาว (5 ปี)", "years": 5,
+            "method": "มูลค่า DCF ณ ปีที่ 5 (คิดลดกระแสเงินสดปีที่ 6 เป็นต้นไป)"}
     assumptions = dcf_base.get("assumptions", {}) if dcf_base.get("ok") else {}
     # Additive spread, not multiplicative: +/-50% of a 0.2% growth rate is still
     # 0.2% and collapses bear, base and bull onto the same number.
@@ -471,8 +474,7 @@ def price_targets(info: dict, analyst: dict, stmts: dict, hist_mult: dict,
     out["horizons"].append(long)
 
     for horizon in out["horizons"]:
-        years_ahead = {"ระยะสั้น (0–12 เดือน)": 1, "ระยะกลาง (3 ปี)": 3, "ระยะยาว (5 ปี)": 5}[horizon["label"]]
-        horizon["years"] = years_ahead
+        years_ahead = horizon["years"]
         for key in ("bear", "base", "bull"):
             target = horizon.get(key)
             horizon[f"{key}_upside"] = (target / price - 1) if (target and price) else None
