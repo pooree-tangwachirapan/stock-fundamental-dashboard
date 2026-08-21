@@ -565,6 +565,42 @@ def _section_ownership(a: dict, figs: dict, chart) -> str:
             i["เปลี่ยนแปลง"] = i["เปลี่ยนแปลง"].map(lambda v: fmt.signed_pct(v))
         inst_html = table(i.set_index("ผู้ถือหุ้น"), index_name="ผู้ถือหุ้น")
 
+    f4 = a.get("form4", {})
+    f4_html = '<h3>ต้นทุนจริงของสถาบัน (จาก Form 4)</h3>'
+    if f4.get("available"):
+        f4_html += ('<div class="note">ตัวเลขชุดนี้ <b>ไม่ใช่ค่าประมาณ</b> — ผู้ถือหุ้นเกิน 10% '
+                    'ต้องยื่น Form 4 ต่อ ก.ล.ต.สหรัฐทุกครั้งที่ซื้อขาย พร้อมระบุวันที่ จำนวนหุ้น '
+                    'และราคาต่อหุ้นจริง ถัวเฉลี่ยข้างล่างคำนวณจากรายการเหล่านั้นโดยตรง</div>')
+        for h in f4["holders"]:
+            cards = "".join([
+                card("ราคาถัวเฉลี่ยที่ซื้อจริง", fmt.money(h["buy_avg_price"], cur)),
+                card("จำนวนหุ้นที่ซื้อ", fmt.num(h["buy_shares"])),
+                card("เงินที่ใช้ซื้อ", fmt.big(h["buy_value"], cur)),
+                card("กำไร/ขาดทุนยังไม่รับรู้", fmt.signed_pct(h["unrealised_pct"]),
+                     fmt.tone(h["unrealised_pct"], good_above=0.0, bad_below=-0.001)),
+            ])
+            sells = ""
+            if h.get("sell_shares"):
+                sells = ("".join([
+                    card("ขายในตลาด", fmt.num(h["sell_shares"])),
+                    card("ราคาถัวเฉลี่ยที่ขาย", fmt.money(h["sell_avg_price"], cur)),
+                    card("ถือสุทธิจากรายการเหล่านี้", fmt.num(h["net_shares"])),
+                ]))
+            tbl = h["table"].copy()
+            tbl["จำนวนหุ้น"] = tbl["จำนวนหุ้น"].map(lambda v: fmt.num(v))
+            tbl["ราคาต่อหุ้น"] = tbl["ราคาต่อหุ้น"].map(lambda v: fmt.money(v, cur, 4))
+            tbl["มูลค่า"] = tbl["มูลค่า"].map(lambda v: fmt.big(v, cur))
+            f4_html += (f'<h4>{esc(h["name"])}</h4>'
+                        f'<div class="grid">{cards}{sells}</div>'
+                        f'<p class="sub">รายการซื้อขาย {h["transactions"]} ครั้ง ระหว่าง '
+                        f'{esc(h["first_date"])} ถึง {esc(h["last_date"])} · CIK {esc(h["cik"])} · '
+                        f'ถัวเฉลี่ยถ่วงน้ำหนักด้วยจำนวนหุ้น นับเฉพาะรายการซื้อขายในตลาด</p>'
+                        + table(tbl.set_index("วันที่"), index_name="วันที่"))
+    else:
+        f4_html += (f'<div class="note">{esc(f4.get("reason") or "ไม่มีข้อมูล Form 4")}<br>'
+                    '13F ที่กองทุนทุกรายยื่นบอกแค่จำนวนหุ้นและมูลค่า ณ สิ้นงวด ไม่มีช่องราคา '
+                    'ส่วนที่ประมาณได้อยู่ในหัวข้อถัดไป</div>')
+
     acc = a.get("accumulation", {})
     acc_html = ""
     if acc.get("available"):
@@ -614,6 +650,7 @@ def _section_ownership(a: dict, figs: dict, chart) -> str:
     return f"""<h2>ผู้ถือหุ้นและทีมผู้บริหาร</h2>
 <div class="grid">{cards}</div>
 <div class="chart">{chart(figs["ownership"])}</div>
+{f4_html}
 {acc_html}
 <h3>ผู้ถือหุ้นสถาบันรายใหญ่</h3>
 <div class="chart">{chart(figs["holders"])}</div>

@@ -14,7 +14,9 @@ a message in the returned payload, so the UI can degrade instead of crashing.
 from __future__ import annotations
 
 import io
+import re
 import warnings
+import xml.etree.ElementTree as ET
 from datetime import datetime
 
 import pandas as pd
@@ -434,3 +436,157 @@ def get_macro() -> dict:
     order = ["cpi", "breakeven", "dgs3", "^TNX", "dgs30", "CL=F", "DX-Y.NYB"]
     rows.sort(key=lambda r: order.index(r["key"]) if r["key"] in order else 99)
     return {"rows": rows, "fetched_at": datetime.now().strftime("%Y-%m-%d %H:%M")}
+
+
+# --------------------------------------------------------------
+# Form 4 - the only place real institutional transaction prices exist
+# --------------------------------------------------------------
+
+FTS_URL = "https://efts.sec.gov/LATEST/search-index"
+CORP_SUFFIXES = re.compile(
+    r"\b(INC|INCORPORATED|LLC|L\.?L\.?C|LP|L\.?P|CORP|CORPORATION|CO|COMPANY|THE|LTD|"
+    r"PLC|TRUST|GROUP|HOLDINGS?|MANAGEMENT|CAPITAL|ADVISORS?|PARTNERS?|NA|N\.?A)\b")
+
+TEN_PERCENT_THRESHOLD = 0.10
+
+
+def form4_query_name(holder: str) -> str:
+    """'Berkshire Hathaway, Inc' -> 'BERKSHIRE HATHAWAY' for full-text search."""
+    cleaned = CORP_SUFFIXES.sub(" ", re.sub(r"[.,&/]", " ", holder.upper()))
+    words = [w for w in cleaned.split() if len(w) > 1]
+    return " ".join(words[:3])
+
+
+@st.cache_data(ttl=86400, show_spinner=False)
+def _fts_form4(issuer_cik: str, holder_query: str, limit: int = 40) -> list:
+    """Form 4 filings for ONE issuer that mention this holder.
+
+    Scoping the search to the issuer's CIK avoids resolving a holder name to a
+    CIK by guessing - matching the wrong BlackRock entity would attach real
+    prices to the wrong institution.
+    """
+    if not holder_query:
+        return []
+    try:
+        r = requests.get(FTS_URL, headers={**_sec_headers(), "Accept": "application/json"},
+                         params={"q": f'"{holder_query}"', "forms": "4", "ciks": issuer_cik},
+                         timeout=30)
+        r.raise_for_status()
+        hits = r.json().get("hits", {}).get("hits", [])
+    except Exception:
+        return []
+
+    rows = []
+    for hit in hits[:limit]:
+        source = hit.get("_source", {})
+        ident = hit.get("_id", "")
+        if ":" not in ident:
+            continue
+        accession, document = ident.split(":", 1)
+        rows.append({
+            "accession": accession,
+            "document": document,
+            "date": source.get("file_date"),
+            "display_names": source.get("display_names", []),
+        })
+    rows.sort(key=lambda r: r["date"] or "", reverse=True)
+    return rows
+
+
+@st.cache_data(ttl=86400, show_spinner=False)
+def _parse_form4(issuer_cik: str, accession: str, document: str) -> dict:
+    """Owners, their relationship flags, and every non-derivative transaction."""
+    url = (f"https://www.sec.gov/Archives/edgar/data/{int(issuer_cik)}/"
+           f"{accession.replace('-', '')}/{document}")
+    try:
+        text = requests.get(url, headers=_sec_headers(), timeout=25).text
+        root = ET.fromstring(text)
+    except Exception:
+        return {"owners": [], "transactions": [], "url": url}
+
+    owners = []
+    for owner in root.findall(".//reportingOwner"):
+        relationship = owner.find("./reportingOwnerRelationship")
+        flags = {c.tag: (c.text or "").strip() for c in relationship} if relationship is not None else {}
+        owners.append({
+            "name": (owner.findtext("./reportingOwnerId/rptOwnerName") or "").strip(),
+            "cik": (owner.findtext("./reportingOwnerId/rptOwnerCik") or "").strip(),
+            "ten_percent": flags.get("isTenPercentOwner") in ("1", "true"),
+            "officer": flags.get("isOfficer") in ("1", "true"),
+            "director": flags.get("isDirector") in ("1", "true"),
+        })
+
+    transactions = []
+    for tx in root.findall(".//nonDerivativeTransaction"):
+        def val(path):
+            return tx.findtext(path)
+        try:
+            shares = float(val("./transactionAmounts/transactionShares/value") or "nan")
+            price = float(val("./transactionAmounts/transactionPricePerShare/value") or "nan")
+        except (TypeError, ValueError):
+            continue
+        transactions.append({
+            "date": val("./transactionDate/value"),
+            "code": (val("./transactionCoding/transactionCode") or "").strip(),
+            "acquired_disposed": (val("./transactionAmounts/transactionAcquiredDisposedCode/value") or "").strip(),
+            "shares": shares,
+            "price": price,
+            "security": (root.findtext(".//securityTitle/value") or "").strip(),
+        })
+    return {"owners": owners, "transactions": transactions, "url": url}
+
+
+@st.cache_data(ttl=86400, show_spinner=False)
+def get_institutional_form4(ticker: str, holders: tuple, max_filings: int = 30) -> dict:
+    """Real transaction prices for institutions that crossed 10% ownership.
+
+    Only holders above 10% file Form 4, and only Form 4 carries a per-share
+    price - 13F reports quarter-end share counts and market values and nothing
+    else. So this returns actual prices where they exist and says plainly when
+    they do not, rather than estimating and presenting the estimate as fact.
+
+    ``holders`` is a tuple of names so the result stays cacheable.
+    """
+    profile = get_sec_profile(ticker)
+    if not profile.get("available"):
+        return {"available": False, "reason": "ไม่พบบริษัทนี้ใน SEC EDGAR", "holders": []}
+    if not holders:
+        return {"available": False, "holders": [],
+                "reason": "ไม่มีสถาบันใดถือเกิน 10% — กฎ SEC บังคับให้ยื่น Form 4 "
+                          "(ซึ่งเป็นที่เดียวที่มีราคาซื้อขายจริง) เฉพาะผู้ถือเกิน 10% เท่านั้น"}
+
+    issuer_cik = profile["cik"]
+    results, filings_read = [], 0
+    for holder in holders:
+        query = form4_query_name(holder)
+        hits = _fts_form4(issuer_cik, query, max_filings)
+        transactions, matched_owner = [], None
+        seen = set()
+        for hit in hits:
+            if filings_read >= max_filings:
+                break
+            parsed = _parse_form4(issuer_cik, hit["accession"], hit["document"])
+            filings_read += 1
+            entity = next((o for o in parsed["owners"]
+                           if o["ten_percent"] and not (o["officer"] or o["director"])
+                           and query.split()[0] in o["name"].upper()), None)
+            if entity is None:
+                continue
+            matched_owner = matched_owner or entity
+            for tx in parsed["transactions"]:
+                # Amendments restate earlier rows; drop exact repeats.
+                key = (tx["date"], tx["shares"], tx["price"], tx["code"])
+                if key in seen:
+                    continue
+                seen.add(key)
+                transactions.append({**tx, "filing_date": hit["date"], "url": parsed["url"]})
+        if matched_owner and transactions:
+            transactions.sort(key=lambda t: t["date"] or "", reverse=True)
+            results.append({"holder": holder, "owner": matched_owner, "transactions": transactions})
+
+    if not results:
+        return {"available": False, "holders": [], "filings_read": filings_read,
+                "reason": "มีผู้ถือเกิน 10% แต่ไม่พบรายการซื้อขายใน Form 4 "
+                          "(อาจถือมานานโดยไม่ได้ซื้อขายเพิ่ม หรือรายการเก่ากว่าที่ระบบค้นหาครอบคลุม)"}
+    return {"available": True, "holders": results, "filings_read": filings_read,
+            "issuer_cik": issuer_cik}

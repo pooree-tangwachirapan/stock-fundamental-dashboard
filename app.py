@@ -767,6 +767,42 @@ with TABS[8]:
     with col2:
         show(FIGS["holders"])
 
+    f4 = field("form4", {})
+    head("ต้นทุนจริงของสถาบัน (จาก Form 4)")
+    if f4.get("available"):
+        st.caption("ตัวเลขชุดนี้ **ไม่ใช่ค่าประมาณ** — ผู้ถือหุ้นเกิน 10% ต้องยื่น Form 4 ต่อ ก.ล.ต.สหรัฐ "
+                   "ทุกครั้งที่ซื้อขาย พร้อมระบุ **วันที่ จำนวนหุ้น และราคาต่อหุ้นจริง** "
+                   "ถัวเฉลี่ยข้างล่างคำนวณจากรายการเหล่านั้นโดยตรง")
+        for h in f4["holders"]:
+            st.markdown(f"#### {h['name']}")
+            metric_row([
+                ("ราคาถัวเฉลี่ยที่ซื้อจริง", fmt.money(h["buy_avg_price"], cur)),
+                ("จำนวนหุ้นที่ซื้อ", f'{fmt.num(h["buy_shares"])} หุ้น'),
+                ("เงินที่ใช้ซื้อ", fmt.big(h["buy_value"], cur)),
+                ("กำไร/ขาดทุนยังไม่รับรู้", fmt.signed_pct(h["unrealised_pct"]),
+                 fmt.big(h["unrealised_value"], cur)),
+            ])
+            if h.get("sell_shares"):
+                metric_row([
+                    ("ขายในตลาด", f'{fmt.num(h["sell_shares"])} หุ้น'),
+                    ("ราคาถัวเฉลี่ยที่ขาย", fmt.money(h["sell_avg_price"], cur)),
+                    ("ถือสุทธิจากรายการเหล่านี้", f'{fmt.num(h["net_shares"])} หุ้น'),
+                ], per_row=3)
+            st.caption(f'รายการซื้อขาย {h["transactions"]} ครั้ง ระหว่าง {h["first_date"]} ถึง {h["last_date"]} '
+                       f'· CIK {h["cik"]} · ถัวเฉลี่ยถ่วงน้ำหนักด้วยจำนวนหุ้น '
+                       "และนับเฉพาะรายการซื้อขายในตลาด (ไม่รวมหุ้นรางวัล การให้ หรือใช้สิทธิ)")
+            with st.expander(f'ดูรายการทั้งหมดของ {h["name"]}'):
+                tbl = h["table"].copy()
+                tbl["จำนวนหุ้น"] = tbl["จำนวนหุ้น"].map(lambda v: fmt.num(v))
+                tbl["ราคาต่อหุ้น"] = tbl["ราคาต่อหุ้น"].map(lambda v: fmt.money(v, cur, 4))
+                tbl["มูลค่า"] = tbl["มูลค่า"].map(lambda v: fmt.big(v, cur))
+                frame(tbl)
+    else:
+        st.info(f4.get("reason") or "ไม่มีข้อมูล Form 4 สำหรับหุ้นตัวนี้")
+        st.caption("นี่คือเหตุผลที่แอปอื่นแสดง 'ราคาเฉลี่ยสถาบัน' ได้เฉพาะบางตัว — "
+                   "13F ที่กองทุนทุกรายยื่นนั้นบอกแค่จำนวนหุ้นและมูลค่า ณ สิ้นงวด ไม่มีช่องราคา "
+                   "ส่วนที่ประมาณได้อยู่ในหัวข้อถัดไป")
+
     acc = field("accumulation", {})
     if acc.get("available"):
         head("สถาบันเข้าซื้อที่ราคาไหน (ประมาณการ)")

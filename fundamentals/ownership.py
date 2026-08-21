@@ -309,3 +309,80 @@ def accumulation_prices(holders: dict, prices: pd.DataFrame, current_price) -> d
         "net_value": (net_shares * quarter_vwap) if (rows and quarter_vwap) else None,
         "current_price": current_price,
     }
+
+
+# --------------------------------------------------------------
+# Real prices, from Form 4
+# --------------------------------------------------------------
+
+BUY_CODES = {"P"}      # open-market purchase
+SELL_CODES = {"S"}     # open-market sale
+# A=grant, G=gift, M=option exercise, F=tax withholding: real events, but not
+# market transactions, so they must not pollute an average purchase price.
+
+
+def ten_percent_holders(institutions: pd.DataFrame, threshold: float = 0.10) -> tuple:
+    """Holders above the threshold that triggers Section 16 / Form 4 filing."""
+    if institutions is None or institutions.empty:
+        return ()
+    col = "% ถือครอง" if "% ถือครอง" in institutions.columns else "pctHeld"
+    name_col = "ผู้ถือหุ้น" if "ผู้ถือหุ้น" in institutions.columns else "Holder"
+    if col not in institutions.columns or name_col not in institutions.columns:
+        return ()
+    big = institutions[pd.to_numeric(institutions[col], errors="coerce") >= threshold]
+    return tuple(str(n) for n in big[name_col].tolist())
+
+
+def form4_summary(form4: dict, current_price) -> dict:
+    """Weighted average of actual reported prices - not an estimate."""
+    if not form4 or not form4.get("available"):
+        return {"available": False, "reason": (form4 or {}).get("reason", ""), "holders": []}
+
+    summaries = []
+    for entry in form4.get("holders", []):
+        rows = entry["transactions"]
+        buys = [t for t in rows if t["code"] in BUY_CODES and t["price"] > 0]
+        sells = [t for t in rows if t["code"] in SELL_CODES and t["price"] > 0]
+
+        def weighted(items):
+            shares = sum(t["shares"] for t in items)
+            if shares <= 0:
+                return None, 0.0, 0.0
+            value = sum(t["shares"] * t["price"] for t in items)
+            return value / shares, shares, value
+
+        buy_avg, buy_shares, buy_value = weighted(buys)
+        sell_avg, sell_shares, sell_value = weighted(sells)
+
+        table = pd.DataFrame([{
+            "วันที่": t["date"],
+            "รายการ": {"P": "ซื้อในตลาด", "S": "ขายในตลาด"}.get(t["code"], f'อื่น ๆ ({t["code"]})'),
+            "จำนวนหุ้น": t["shares"],
+            "ราคาต่อหุ้น": t["price"],
+            "มูลค่า": t["shares"] * t["price"],
+        } for t in rows])
+
+        summaries.append({
+            "holder": entry["holder"],
+            "name": entry["owner"]["name"],
+            "cik": entry["owner"]["cik"],
+            "transactions": len(rows),
+            "table": table,
+            "buy_avg_price": buy_avg,
+            "buy_shares": buy_shares,
+            "buy_value": buy_value,
+            "sell_avg_price": sell_avg,
+            "sell_shares": sell_shares,
+            "sell_value": sell_value,
+            "net_shares": buy_shares - sell_shares,
+            "unrealised_pct": ((current_price / buy_avg - 1)
+                               if (current_price and buy_avg) else None),
+            "unrealised_value": ((current_price - buy_avg) * buy_shares
+                                 if (current_price and buy_avg) else None),
+            "first_date": min((t["date"] for t in rows if t["date"]), default=None),
+            "last_date": max((t["date"] for t in rows if t["date"]), default=None),
+        })
+    summaries.sort(key=lambda s: s["buy_value"] or 0, reverse=True)
+    return {"available": bool(summaries), "holders": summaries,
+            "filings_read": form4.get("filings_read"),
+            "reason": "" if summaries else "ไม่พบรายการซื้อขายในตลาด"}

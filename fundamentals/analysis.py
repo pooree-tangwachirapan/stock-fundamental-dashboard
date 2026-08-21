@@ -10,6 +10,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from . import datasource as ds
 from . import metrics as m
 from . import ownership as own
 from . import scores as sc
@@ -194,6 +195,18 @@ def analyse(bundle: dict, assumptions: dict | None = None) -> dict:
                                         cfg["years"], cfg["high_years"])
                    if dcf_mode == "standard" else pd.DataFrame())
 
+    # Form 4 carries real transaction prices, but only holders above 10% must
+    # file one. Checking that first keeps the EDGAR calls out of the common case
+    # where no institution is anywhere near the threshold.
+    institutions = own.top_holders(holders, "institutional_holders")
+    big_holders = own.ten_percent_holders(institutions)
+    form4 = own.form4_summary(
+        ds.get_institutional_form4(bundle["ticker"], big_holders) if big_holders
+        else {"available": False,
+              "reason": "ไม่มีสถาบันใดถือเกิน 10% — SEC บังคับให้ยื่น Form 4 "
+                        "(ที่เดียวที่มีราคาซื้อขายจริง) เฉพาะผู้ถือเกิน 10% เท่านั้น"},
+        snapshot["price"])
+
     hist_mult = val.historical_multiples(info, stmts, bundle["prices"])
     targets = val.price_targets(info, analyst, stmts, hist_mult, dcf_result, wacc,
                                 price, net_debt, shares, g1, g_term,
@@ -239,11 +252,12 @@ def analyse(bundle: dict, assumptions: dict | None = None) -> dict:
         "shareholder_yield": m.shareholder_yield(info, stmts, snapshot["market_cap"], basis),
         "basis": {"flow": basis.flow_label, "balance": basis.balance_label},
         "ownership": own.breakdown(info, holders),
-        "institutions": own.top_holders(holders, "institutional_holders"),
+        "institutions": institutions,
         "funds": own.top_holders(holders, "mutualfund_holders"),
         "insiders": own.insider_activity(holders),
         "accumulation": own.accumulation_prices(holders, bundle.get("prices", pd.DataFrame()),
                                                 snapshot["price"]),
+        "form4": form4,
         "officers": own.officers(info),
         "share_count": own.share_count(stmts),
     }
