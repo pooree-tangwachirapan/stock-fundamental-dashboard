@@ -565,9 +565,56 @@ def _section_ownership(a: dict, figs: dict, chart) -> str:
             i["เปลี่ยนแปลง"] = i["เปลี่ยนแปลง"].map(lambda v: fmt.signed_pct(v))
         inst_html = table(i.set_index("ผู้ถือหุ้น"), index_name="ผู้ถือหุ้น")
 
+    acc = a.get("accumulation", {})
+    acc_html = ""
+    if acc.get("available"):
+        cards = ""
+        if acc.get("quarter_vwap"):
+            cards += card(f'VWAP ไตรมาสที่รายงาน ({acc["report_date"]})',
+                          fmt.money(acc["quarter_vwap"], cur),
+                          fmt.tone(acc.get("quarter_vs_current"), good_above=0.0, bad_below=-0.001))
+        for w in acc["windows"]:
+            cards += card(f'VWAP {w["label"]}', fmt.money(w["vwap"], cur),
+                          fmt.tone(w["vs_current"], good_above=0.0, bad_below=-0.001))
+        deltas = ""
+        if acc.get("quarter_vs_current") is not None:
+            deltas += (f'<tr><td style="text-align:left">ราคาปัจจุบันเทียบ VWAP ไตรมาสที่รายงาน '
+                       f'({esc(acc["report_date"])})</td>'
+                       f'<td class="{fmt.tone(acc["quarter_vs_current"], good_above=0.0, bad_below=-0.001)}">'
+                       f'{fmt.signed_pct(acc["quarter_vs_current"])}</td></tr>')
+        for w in acc["windows"]:
+            deltas += (f'<tr><td style="text-align:left">ราคาปัจจุบันเทียบ VWAP ย้อนหลัง {esc(w["label"])}</td>'
+                       f'<td class="{fmt.tone(w["vs_current"], good_above=0.0, bad_below=-0.001)}">'
+                       f'{fmt.signed_pct(w["vs_current"])}</td></tr>')
+        net = ""
+        if acc.get("net_shares") is not None:
+            direction = "ซื้อสุทธิ" if acc["net_shares"] > 0 else "ขายสุทธิ" if acc["net_shares"] < 0 else "ไม่เปลี่ยน"
+            net = (f'<p>10 สถาบันใหญ่ <b>{direction}</b> {fmt.num(acc["net_shares"])} หุ้นในไตรมาสล่าสุด '
+                   f'คิดเป็นมูลค่าประมาณ <b>{fmt.big(acc.get("net_value"), cur)}</b></p>')
+        flow = acc["table"].copy()
+        flow_html = ""
+        if not flow.empty:
+            flow["จำนวนหุ้น"] = flow["จำนวนหุ้น"].map(lambda v: fmt.num(v))
+            flow["% ถือครอง"] = flow["% ถือครอง"].map(lambda v: fmt.pct(v, 2))
+            flow["เปลี่ยนแปลง"] = flow["เปลี่ยนแปลง"].map(lambda v: fmt.signed_pct(v, 2))
+            flow["หุ้นที่เพิ่ม/ลด"] = flow["หุ้นที่เพิ่ม/ลด"].map(lambda v: fmt.num(v))
+            flow["มูลค่าที่ซื้อ/ขาย (ประมาณ)"] = flow["มูลค่าที่ซื้อ/ขาย (ประมาณ)"].map(lambda v: fmt.big(v, cur))
+            flow["กำไร/ขาดทุนจากรายการนั้น"] = flow["กำไร/ขาดทุนจากรายการนั้น"].map(lambda v: fmt.big(v, cur))
+            flow_html = table(flow.set_index("ผู้ถือหุ้น"), index_name="ผู้ถือหุ้น")
+        acc_html = f"""<h3>สถาบันเข้าซื้อที่ราคาไหน (ประมาณการ)</h3>
+<div class="note">รายงาน 13F เปิดเผยแค่จำนวนหุ้นกับมูลค่า ณ สิ้นงวด <b>ไม่เปิดเผยราคาที่ซื้อจริง</b>
+และช่อง Value ถูกตีมูลค่าด้วยราคาปัจจุบันเหมือนกันทุกราย จึงนำมาหาต้นทุนไม่ได้
+ตัวเลขข้างล่างใช้ <b>VWAP</b> (ราคาเฉลี่ยถ่วงน้ำหนักปริมาณซื้อขาย) ของช่วงที่สถาบันสะสม
+ซึ่งเป็นค่าประมาณที่ใกล้เคียงที่สุดจากข้อมูลสาธารณะ ไม่ใช่ต้นทุนจริง</div>
+<div class="grid">{cards}</div>
+<div class="scroll"><table><tbody>{deltas}</tbody></table></div>
+{net}
+{flow_html}"""
+
     return f"""<h2>ผู้ถือหุ้นและทีมผู้บริหาร</h2>
 <div class="grid">{cards}</div>
 <div class="chart">{chart(figs["ownership"])}</div>
+{acc_html}
 <h3>ผู้ถือหุ้นสถาบันรายใหญ่</h3>
 <div class="chart">{chart(figs["holders"])}</div>
 {inst_html}

@@ -748,6 +748,45 @@ with TABS[8]:
     with col2:
         show(FIGS["holders"])
 
+    acc = A["accumulation"]
+    if acc.get("available"):
+        head("สถาบันเข้าซื้อที่ราคาไหน (ประมาณการ)")
+        st.caption("รายงาน 13F เปิดเผยแค่จำนวนหุ้นกับมูลค่า ณ สิ้นงวด **ไม่เปิดเผยราคาที่ซื้อจริง** "
+                   "และช่อง Value ที่ได้มาถูกตีมูลค่าด้วยราคาปัจจุบันเหมือนกันทุกราย จึงเอามาหาต้นทุนไม่ได้ "
+                   "ตัวเลขข้างล่างจึงใช้ **VWAP** (ราคาเฉลี่ยถ่วงน้ำหนักปริมาณซื้อขาย) ของช่วงที่สถาบันสะสม "
+                   "ซึ่งเป็นค่าประมาณที่ใกล้เคียงที่สุดที่คำนวณได้จากข้อมูลสาธารณะ")
+        cards = []
+        if acc.get("quarter_vwap"):
+            cards.append((f'VWAP ไตรมาสที่รายงาน ({acc["report_date"]})',
+                          fmt.money(acc["quarter_vwap"], cur),
+                          fmt.signed_pct(acc.get("quarter_vs_current"))))
+        for w in acc["windows"]:
+            cards.append((f'VWAP {w["label"]}', fmt.money(w["vwap"], cur),
+                          fmt.signed_pct(w["vs_current"])))
+        metric_row(cards)
+        st.caption("ตัวเลขสีเขียว/แดงคือราคาปัจจุบันสูงหรือต่ำกว่า VWAP ช่วงนั้นกี่ % — "
+                   "บอกคร่าว ๆ ว่าเงินที่เข้ามาสะสมในช่วงนั้นกำไรหรือขาดทุนอยู่")
+
+        if acc.get("net_shares") is not None:
+            direction = "ซื้อสุทธิ" if acc["net_shares"] > 0 else "ขายสุทธิ" if acc["net_shares"] < 0 else "ไม่เปลี่ยน"
+            metric_row([
+                (f"10 สถาบันใหญ่ {direction} (ไตรมาสล่าสุด)", f'{fmt.num(acc["net_shares"])} หุ้น'),
+                ("คิดเป็นมูลค่าประมาณ", fmt.big(acc.get("net_value"), cur)),
+            ], per_row=2)
+
+        flow = acc["table"].copy()
+        if not flow.empty:
+            flow["จำนวนหุ้น"] = flow["จำนวนหุ้น"].map(lambda v: fmt.num(v))
+            flow["% ถือครอง"] = flow["% ถือครอง"].map(lambda v: fmt.pct(v, 2))
+            flow["เปลี่ยนแปลง"] = flow["เปลี่ยนแปลง"].map(lambda v: fmt.signed_pct(v, 2))
+            flow["หุ้นที่เพิ่ม/ลด"] = flow["หุ้นที่เพิ่ม/ลด"].map(lambda v: fmt.num(v))
+            flow["มูลค่าที่ซื้อ/ขาย (ประมาณ)"] = flow["มูลค่าที่ซื้อ/ขาย (ประมาณ)"].map(lambda v: fmt.big(v, cur))
+            flow["กำไร/ขาดทุนจากรายการนั้น"] = flow["กำไร/ขาดทุนจากรายการนั้น"].map(lambda v: fmt.big(v, cur))
+            frame(flow)
+            st.caption(f'ประเมินโดยใช้ VWAP {fmt.money(acc["quarter_vwap"], cur)} ของไตรมาสที่รายงาน '
+                       f'เทียบราคาปัจจุบัน {fmt.money(acc["current_price"], cur)} — '
+                       "สถาบันอาจทยอยซื้อขายไม่เท่ากันตลอดไตรมาส ตัวเลขจึงเป็นค่าประมาณ ไม่ใช่ต้นทุนจริง")
+
     head("ผู้ถือหุ้นสถาบันรายใหญ่")
     inst = A["institutions"].copy()
     if not inst.empty:

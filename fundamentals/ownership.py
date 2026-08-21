@@ -189,3 +189,123 @@ def officers_display(officers_result: dict, currency: str = "") -> pd.DataFrame:
     if "ค่าตอบแทน (ล่าสุด)" in out.columns:
         out["ค่าตอบแทน (ล่าสุด)"] = out["ค่าตอบแทน (ล่าสุด)"].map(lambda v: fmt.big(v, currency))
     return out.fillna(fmt.DASH)
+
+
+# --------------------------------------------------------------
+# What institutions paid
+# --------------------------------------------------------------
+
+def _naive_index(df: pd.DataFrame) -> pd.DataFrame:
+    """Strip tz so a 13F report date can be compared against price history."""
+    out = df.copy()
+    try:
+        out.index = out.index.tz_localize(None)
+    except (TypeError, AttributeError):
+        pass
+    return out
+
+
+def vwap(prices: pd.DataFrame, start, end):
+    """Volume-weighted average of the typical price over a window.
+
+    This is the honest stand-in for a cost basis: 13F filings disclose share
+    counts and quarter-end market values, never purchase prices. An institution
+    accumulating across a quarter transacts near that quarter's VWAP.
+    """
+    if prices is None or prices.empty:
+        return None
+    need = {"High", "Low", "Close", "Volume"}
+    if not need.issubset(prices.columns):
+        return None
+    window = prices.loc[(prices.index >= pd.Timestamp(start)) & (prices.index <= pd.Timestamp(end))]
+    window = window[window["Volume"] > 0]
+    if window.empty:
+        return None
+    typical = (window["High"] + window["Low"] + window["Close"]) / 3.0
+    volume = window["Volume"]
+    total = float(volume.sum())
+    if total <= 0:
+        return None
+    return float((typical * volume).sum() / total)
+
+
+def accumulation_prices(holders: dict, prices: pd.DataFrame, current_price) -> dict:
+    """Estimated transaction prices for institutional positions.
+
+    Deliberately does NOT divide Value by Shares. In this data feed that ratio
+    is the same number for every holder - the current quote restated - so it
+    would render as a per-holder cost basis while carrying no information.
+    """
+    blank = {"available": False, "windows": [], "table": pd.DataFrame(),
+             "report_date": None, "quarter_vwap": None, "quarter_vs_current": None,
+             "net_shares": None, "net_value": None, "current_price": current_price}
+    inst = holders.get("institutional_holders", pd.DataFrame())
+    if prices is None or prices.empty:
+        return blank
+    px = _naive_index(prices)
+    end = px.index.max()
+
+    windows = []
+    # No rolling-92-day entry here: quarter_vwap below is anchored to the 13F
+    # report date, and two differently-anchored "last quarter" figures side by
+    # side read as one number with two values.
+    for label, days in (("1 ปี", 365), ("2 ปี", 730), ("5 ปี", 1825)):
+        value = vwap(px, end - pd.Timedelta(days=days), end)
+        if value is None:
+            continue
+        windows.append({
+            "label": label,
+            "vwap": value,
+            "vs_current": (current_price / value - 1) if (current_price and value) else None,
+        })
+    if not windows:
+        return blank
+
+    # Every holder in a 13F batch reports the same quarter, so the quarter's
+    # VWAP is one number for all of them - shown once above the table rather
+    # than repeated down a column where it would read as per-holder data.
+    report_date, quarter_vwap = None, None
+    if inst is not None and not inst.empty and "Date Reported" in inst.columns:
+        try:
+            report_date = pd.Timestamp(inst["Date Reported"].iloc[0]).tz_localize(None)
+        except Exception:
+            try:
+                report_date = pd.Timestamp(inst["Date Reported"].iloc[0])
+            except Exception:
+                report_date = None
+    if report_date is not None:
+        quarter_vwap = vwap(px, report_date - pd.Timedelta(days=92), report_date)
+
+    rows, net_shares = [], 0.0
+    if inst is not None and not inst.empty and {"Holder", "Shares"}.issubset(inst.columns):
+        for _, holder in inst.iterrows():
+            shares = holder.get("Shares")
+            change_pct = holder.get("pctChange")
+            share_delta = None
+            if shares is not None and change_pct is not None and (1 + float(change_pct)) != 0:
+                share_delta = float(shares) * float(change_pct) / (1 + float(change_pct))
+                net_shares += share_delta
+            rows.append({
+                "ผู้ถือหุ้น": holder.get("Holder", ""),
+                "จำนวนหุ้น": shares,
+                "% ถือครอง": holder.get("pctHeld"),
+                "เปลี่ยนแปลง": change_pct,
+                "หุ้นที่เพิ่ม/ลด": share_delta,
+                "มูลค่าที่ซื้อ/ขาย (ประมาณ)": (share_delta * quarter_vwap
+                                             if (share_delta is not None and quarter_vwap) else None),
+                "กำไร/ขาดทุนจากรายการนั้น": (share_delta * (current_price - quarter_vwap)
+                                            if (share_delta is not None and quarter_vwap and current_price) else None),
+            })
+
+    return {
+        "available": True,
+        "windows": windows,
+        "table": pd.DataFrame(rows),
+        "report_date": report_date.date() if report_date is not None else None,
+        "quarter_vwap": quarter_vwap,
+        "quarter_vs_current": ((current_price / quarter_vwap - 1)
+                               if (current_price and quarter_vwap) else None),
+        "net_shares": net_shares if rows else None,
+        "net_value": (net_shares * quarter_vwap) if (rows and quarter_vwap) else None,
+        "current_price": current_price,
+    }

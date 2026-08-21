@@ -242,6 +242,8 @@ def analyse(bundle: dict, assumptions: dict | None = None) -> dict:
         "institutions": own.top_holders(holders, "institutional_holders"),
         "funds": own.top_holders(holders, "mutualfund_holders"),
         "insiders": own.insider_activity(holders),
+        "accumulation": own.accumulation_prices(holders, bundle.get("prices", pd.DataFrame()),
+                                                snapshot["price"]),
         "officers": own.officers(info),
         "share_count": own.share_count(stmts),
     }
