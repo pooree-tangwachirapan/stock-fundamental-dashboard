@@ -205,6 +205,17 @@ if bundle["info"].get("quoteType", "").upper() in ("ETF", "MUTUALFUND", "INDEX",
     st.stop()
 
 A = an.analyse(bundle, ASSUMPTIONS)
+def pending(key) -> bool:
+    """True when analyse() never produced this key at all.
+
+    Distinguishes "the app has not caught up with the deploy yet" from "the
+    analysis ran and legitimately found nothing", which need different messages:
+    the second states a fact about the company, and saying it when the section
+    simply is not loaded yet would be a confident wrong claim.
+    """
+    return not (isinstance(A, dict) and key in A)
+
+
 def field(key, default=None):
     """Read an analysis key defensively.
 
@@ -769,7 +780,9 @@ with TABS[8]:
 
     f4 = field("form4", {})
     head("ต้นทุนจริงของสถาบัน (จาก Form 4)")
-    if f4.get("available"):
+    if pending("form4"):
+        st.caption("ส่วนนี้ยังโหลดไม่ครบหลังอัปเดตแอป — รีเฟรชหน้าอีกครั้งในสักครู่")
+    elif f4.get("available"):
         st.caption("ตัวเลขชุดนี้ **ไม่ใช่ค่าประมาณ** — ผู้ถือหุ้นเกิน 10% ต้องยื่น Form 4 ต่อ ก.ล.ต.สหรัฐ "
                    "ทุกครั้งที่ซื้อขาย พร้อมระบุ **วันที่ จำนวนหุ้น และราคาต่อหุ้นจริง** "
                    "ถัวเฉลี่ยข้างล่างคำนวณจากรายการเหล่านั้นโดยตรง")
@@ -804,7 +817,9 @@ with TABS[8]:
                    "ส่วนที่ประมาณได้อยู่ในหัวข้อถัดไป")
 
     acc = field("accumulation", {})
-    if acc.get("available"):
+    if pending("accumulation"):
+        st.caption("ส่วนราคาที่สถาบันสะสมยังโหลดไม่ครบหลังอัปเดตแอป — รีเฟรชอีกครั้งในสักครู่")
+    elif acc.get("available"):
         head("สถาบันเข้าซื้อที่ราคาไหน (ประมาณการ)")
         st.caption("รายงาน 13F เปิดเผยแค่จำนวนหุ้นกับมูลค่า ณ สิ้นงวด **ไม่เปิดเผยราคาที่ซื้อจริง** "
                    "และช่อง Value ที่ได้มาถูกตีมูลค่าด้วยราคาปัจจุบันเหมือนกันทุกราย จึงเอามาหาต้นทุนไม่ได้ "
