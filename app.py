@@ -205,6 +205,18 @@ if bundle["info"].get("quoteType", "").upper() in ("ETF", "MUTUALFUND", "INDEX",
     st.stop()
 
 A = an.analyse(bundle, ASSUMPTIONS)
+def field(key, default=None):
+    """Read an analysis key defensively.
+
+    Streamlit reloads the entry script without reliably reloading imported
+    modules - locally and on Streamlit Cloud alike. A deploy that adds a key to
+    analysis.py can therefore run the new app.py against the previous
+    analysis.py for a while, and a bare subscript turns that window into a
+    KeyError that takes down the whole page. Hiding one section until the
+    container restarts is the better failure.
+    """
+    return A.get(key, default) if isinstance(A, dict) else default
+
 FIGS = charts.build_all(A)
 info, snap, health, dcf, cur = A["info"], A["snapshot"], A["health"], A["dcf"], A["currency"]
 
@@ -222,7 +234,7 @@ with right:
     st.metric("ราคาปัจจุบัน", fmt.money(snap["price"], cur),
               fmt.signed_pct(change / 100 if change is not None else None), border=True)
 
-nr = A["next_report"]
+nr = field("next_report", {})
 if nr.get("date") and nr.get("days_away") is not None and 0 <= nr["days_away"] <= 21:
     st.warning(f"📅 ประกาศงบไตรมาสถัดไป **{nr['date']}** — อีก {nr['days_away']} วัน "
                f"(ตลาดคาด EPS {fmt.num(nr.get('eps_avg'), 2)}, รายได้ {fmt.big(nr.get('revenue_avg'), cur)})")
@@ -347,9 +359,12 @@ with TABS[1]:
 # ──────────────────────────────────────────────
 
 with TABS[2]:
-    nr, rec, rev = A["next_report"], A["earnings_record"], A["estimate_revisions"]
+    nr, rec, rev = field("next_report", {}), field("earnings_record", {}), field("estimate_revisions", {})
     when = str(nr["date"]) if nr.get("date") else "—"
-    countdown = f"อีก {nr['days_away']} วัน" if (nr.get("days_away") or 0) >= 0 else None
+    # days_away is absent for companies with no scheduled date; the old guard
+    # let a missing value through as 0 and then subscripted it.
+    days_away = nr.get("days_away")
+    countdown = f"อีก {days_away} วัน" if isinstance(days_away, (int, float)) and days_away >= 0 else None
     metric_row([
         ("ประกาศงบครั้งต่อไป", when, countdown),
         ("EPS ที่ตลาดคาด", fmt.num(nr.get("eps_avg"), 2)),
@@ -388,10 +403,10 @@ with TABS[2]:
     col1, col2 = st.columns(2)
     with col1:
         head("ประมาณการ EPS")
-        frame(A["estimates"]["eps"])
+        frame(field("estimates", {}).get("eps"))
     with col2:
         head("ประมาณการรายได้")
-        frame(A["estimates"]["revenue"])
+        frame(field("estimates", {}).get("revenue"))
     st.caption("รหัสช่วงเวลา: 0q = ไตรมาสปัจจุบัน · +1q = ไตรมาสหน้า · "
                "0y = ปีบัญชีปัจจุบัน · +1y = ปีบัญชีหน้า")
 
@@ -424,8 +439,10 @@ with TABS[3]:
             ("หนี้สุทธิ", fmt.big(lev["net_debt"], cur)),
         ])
 
-    st.caption(f"อัตราส่วนสภาพคล่องและหนี้คำนวณจาก{A['basis']['balance']} · "
-               f"ตัวเลขงบกำไรขาดทุนใช้{A['basis']['flow']}")
+    _basis = field("basis", {})
+    if _basis:
+        st.caption(f"อัตราส่วนสภาพคล่องและหนี้คำนวณจาก{_basis.get('balance', '')} · "
+                   f"ตัวเลขงบกำไรขาดทุนใช้{_basis.get('flow', '')}")
 
     head("เงินสดเทียบหนี้สิน")
     show(FIGS["cash_vs_debt"])
@@ -499,8 +516,10 @@ with TABS[4]:
         ("EPS (ปรับลด)", fmt.num(prof["eps_diluted"], 2)),
     ])
 
-    st.caption(f"ตัวเลขด้านบนคำนวณจาก{A['basis']['flow']} และงบดุลเฉลี่ย (ต้นงวด+ปลายงวด)/2 "
-               f"ตามนิยามมาตรฐาน — เว็บอื่นที่ใช้ยอดปลายงวดอย่างเดียวจะได้ ROE/ROA ต่างไปเล็กน้อย")
+    _flow = field("basis", {}).get("flow", "")
+    if _flow:
+        st.caption(f"ตัวเลขด้านบนคำนวณจาก{_flow} และงบดุลเฉลี่ย (ต้นงวด+ปลายงวด)/2 "
+                   "ตามนิยามมาตรฐาน — เว็บอื่นที่ใช้ยอดปลายงวดอย่างเดียวจะได้ ROE/ROA ต่างไปเล็กน้อย")
 
     head("รายได้และกำไรย้อนหลัง")
     show(FIGS["revenue_profit"])
@@ -714,7 +733,7 @@ with TABS[7]:
     if tg.get("divergence"):
         st.warning(tg["divergence"])
 
-    targets = A["analyst"].get("targets") or {}
+    targets = field("analyst", {}).get("targets") or {}
     if targets:
         head("ราคาเป้าหมายของนักวิเคราะห์")
         metric_row([
@@ -748,7 +767,7 @@ with TABS[8]:
     with col2:
         show(FIGS["holders"])
 
-    acc = A["accumulation"]
+    acc = field("accumulation", {})
     if acc.get("available"):
         head("สถาบันเข้าซื้อที่ราคาไหน (ประมาณการ)")
         st.caption("รายงาน 13F เปิดเผยแค่จำนวนหุ้นกับมูลค่า ณ สิ้นงวด **ไม่เปิดเผยราคาที่ซื้อจริง** "
