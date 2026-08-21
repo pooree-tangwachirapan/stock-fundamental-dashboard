@@ -52,6 +52,29 @@ def _neg_date(value: str):
         return (0,)
 
 
+def sec_user_agent_status() -> dict:
+    """Whether a custom SEC contact is configured - never the value itself.
+
+    ``_sec_headers`` falls back to the built-in User-Agent whenever the secret
+    is missing or the secrets file fails to parse, and that fallback is silent:
+    a typo in the key name looks identical to a working deployment. This makes
+    the difference visible. The value stays hidden because it holds an email
+    address and this app is meant to be deployed publicly.
+    """
+    configured = False
+    detail = "ยังไม่ได้ตั้งค่า — ใช้ค่าเริ่มต้นของโปรเจกต์"
+    try:
+        value = st.secrets.get("SEC_USER_AGENT", "")
+        if value and str(value).strip() and str(value) != DEFAULT_SEC_UA:
+            configured = True
+            detail = "กำหนดเองจาก Secrets แล้ว"
+            if "@" not in str(value):
+                detail = "กำหนดเองแล้ว แต่ไม่มีอีเมลติดต่อ — SEC อาจตอบ 403"
+    except Exception as exc:
+        detail = f"อ่าน Secrets ไม่ได้ ({type(exc).__name__}) — ใช้ค่าเริ่มต้น"
+    return {"custom": configured, "detail": detail}
+
+
 def _df(obj) -> pd.DataFrame:
     """Coerce whatever yfinance handed back into a DataFrame."""
     if isinstance(obj, pd.DataFrame):

@@ -154,6 +154,18 @@ with st.sidebar:
         st.caption("ใช้เมื่อ FCF ปัจจุบันติดลบ — ประเมินจากเส้นทางรายได้แทน")
 
     st.markdown("---")
+    with st.expander("🔌 สถานะการเชื่อมต่อข้อมูล"):
+        ua = ds.sec_user_agent_status()
+        st.caption(f"{'✅' if ua['custom'] else '⚠️'} **SEC User-Agent** — {ua['detail']}")
+        sec_map = ds.get_sec_ticker_map()
+        if sec_map:
+            st.caption(f"✅ **SEC EDGAR** — โหลดรายชื่อบริษัท {len(sec_map):,} รายการแล้ว")
+        else:
+            st.caption("❌ **SEC EDGAR** — โหลดรายชื่อไม่สำเร็จ (อาจโดนจำกัดการเรียก) "
+                       "ลิงก์เอกสาร 10-K/DEF 14A จะไม่แสดง")
+        st.caption(f"{'✅' if macro['rows'] else '❌'} **FRED + Yahoo** — "
+                   f"ข้อมูลมหภาค {len(macro['rows'])}/7 รายการ · ดึงเมื่อ {macro['fetched_at']}")
+
     if st.button("🔄 ล้างแคชและดึงใหม่", width="stretch"):
         st.cache_data.clear()
         st.rerun()
