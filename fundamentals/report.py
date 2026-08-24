@@ -290,6 +290,20 @@ def _section_valuation(a: dict, figs: dict, chart) -> str:
     if not dcf.get("ok"):
         return f'<h2>การประเมินมูลค่า (DCF)</h2><div class="note">{esc(dcf.get("reason"))}</div>'
 
+    basis_note = ""
+    if dcf.get("base_fcf_note"):
+        basis_note = f'<div class="note">{esc(dcf["base_fcf_note"])}</div>'
+    options = dcf.get("base_fcf_options") or {}
+    if len(options) > 1:
+        spread = max(options.values()) - min(options.values())
+        scale = max(abs(v) for v in options.values()) or 1
+        if spread / scale > 0.5:
+            labels = {"ttm": "TTM", "avg3": "เฉลี่ย 3 ปี", "latest": "ปีล่าสุด"}
+            listed = " · ".join(f'{labels.get(k, k)} {fmt.big(v, cur)}' for k, v in options.items())
+            basis_note += (f'<div class="note">FCF ตามแต่ละฐานต่างกันมาก — {esc(listed)} · '
+                           'หุ้นวัฏจักรแบบนี้มูลค่าจะขยับตามฐานที่เลือกอย่างมีนัยสำคัญ '
+                           'ควรอ่านเป็นช่วงของมูลค่า ไม่ใช่ตัวเลขเดียว</div>')
+
     gi = dcf.get("growth_info", {})
     cap_note = ""
     if gi.get("capped"):
@@ -361,6 +375,7 @@ def _section_valuation(a: dict, figs: dict, chart) -> str:
                      'ซึ่งข้อมูลชุดนี้ไม่มีให้ — ให้ถือว่าตัวเลขนี้เป็นเพดานบน ไม่ใช่เป้าหมาย</div>')
     return f"""<h2>การประเมินมูลค่า (DCF)</h2>
 {reit_note}
+{basis_note}
 {cap_note}
 <div class="grid">{cards}</div>
 <p class="sub">FCF ตั้งต้นใช้ฐาน: {esc(dcf["base_fcf_label"])} · ที่มาการเติบโต: {esc(dcf["growth_source"])}</p>

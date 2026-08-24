@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import io
 import re
+import time
 import warnings
 import xml.etree.ElementTree as ET
 from datetime import datetime
@@ -23,6 +24,7 @@ import pandas as pd
 import requests
 import streamlit as st
 import yfinance as yf
+from yfinance.exceptions import YFRateLimitError
 
 warnings.filterwarnings("ignore")
 
@@ -77,6 +79,33 @@ def sec_user_agent_status() -> dict:
     return {"custom": configured, "detail": detail}
 
 
+def is_rate_limited(exc: BaseException) -> bool:
+    """Yahoo's 429, however it surfaces."""
+    if isinstance(exc, YFRateLimitError):
+        return True
+    text = f"{type(exc).__name__} {exc}".lower()
+    return "ratelimit" in text or "too many requests" in text or "429" in text
+
+
+def retry_on_rate_limit(fn, attempts: int = 3, base_delay: float = 1.5):
+    """Back off and retry instead of failing the page on a transient 429.
+
+    Yahoo rate-limits per IP, and a shared host like Streamlit Cloud reaches the
+    limit far sooner than a home connection because every app on that IP counts
+    against the same budget. The limit is usually a short burst, so a couple of
+    backed-off retries clears it.
+    """
+    delay = base_delay
+    for attempt in range(attempts):
+        try:
+            return fn()
+        except Exception as exc:
+            if not is_rate_limited(exc) or attempt == attempts - 1:
+                raise
+            time.sleep(delay)
+            delay *= 2
+
+
 def _df(obj) -> pd.DataFrame:
     """Coerce whatever yfinance handed back into a DataFrame."""
     if isinstance(obj, pd.DataFrame):
@@ -95,11 +124,14 @@ def _df(obj) -> pd.DataFrame:
 
 @st.cache_data(ttl=TTL, show_spinner=False)
 def get_info(ticker: str) -> dict:
-    """Company profile + snapshot ratios. Empty dict means the ticker is bad."""
-    try:
-        info = yf.Ticker(ticker).info or {}
-    except Exception as exc:
-        return {"_error": f"{type(exc).__name__}: {exc}"}
+    """Company profile + snapshot ratios. Empty dict means the ticker is bad.
+
+    Failures deliberately propagate instead of being returned as a value:
+    ``st.cache_data`` memoises return values but not exceptions, so swallowing a
+    rate-limit error here would cache the failure for the full TTL and make the
+    user's retry return the same error without touching the network again.
+    """
+    info = retry_on_rate_limit(lambda: yf.Ticker(ticker).info) or {}
     # yfinance returns a near-empty stub for unknown symbols
     if not info.get("longName") and not info.get("shortName"):
         return {}
@@ -146,8 +178,10 @@ def get_holders(ticker: str) -> dict:
     """Ownership tables. Any of these can legitimately come back empty."""
     out = {}
     t = yf.Ticker(ticker)
+    # insider_roster_holders is deliberately absent: nothing renders it, and every
+    # extra attribute is another request against a shared rate limit.
     for key in ("major_holders", "institutional_holders", "mutualfund_holders",
-                "insider_roster_holders", "insider_transactions", "insider_purchases"):
+                "insider_transactions", "insider_purchases"):
         try:
             out[key] = _df(getattr(t, key, None))
         except Exception:
@@ -159,8 +193,7 @@ def get_holders(ticker: str) -> dict:
 def get_analyst(ticker: str) -> dict:
     """Price targets and forward estimates."""
     out = {"targets": {}, "earnings_estimate": pd.DataFrame(),
-           "revenue_estimate": pd.DataFrame(), "growth_estimates": pd.DataFrame(),
-           "recommendations": pd.DataFrame()}
+           "revenue_estimate": pd.DataFrame()}
     t = yf.Ticker(ticker)
     try:
         tgt = t.analyst_price_targets
@@ -168,7 +201,7 @@ def get_analyst(ticker: str) -> dict:
             out["targets"] = tgt
     except Exception:
         pass
-    for key in ("earnings_estimate", "revenue_estimate", "growth_estimates", "recommendations"):
+    for key in ("earnings_estimate", "revenue_estimate"):
         try:
             out[key] = _df(getattr(t, key, None))
         except Exception:
@@ -293,14 +326,15 @@ def get_sec_profile(ticker: str) -> dict:
 def load_all(ticker: str) -> dict:
     """One call for the UI; each piece degrades independently of the others."""
     ticker = ticker.upper().strip()
-    info = get_info(ticker)
-    if not info or info.get("_error"):
-        return {
-            "ok": False,
-            "ticker": ticker,
-            "info": info or {},
-            "error": info.get("_error") if info else "ไม่พบข้อมูลของ ticker นี้",
-        }
+    try:
+        info = get_info(ticker)
+    except Exception as exc:
+        return {"ok": False, "ticker": ticker, "info": {},
+                "error": f"{type(exc).__name__}: {exc}",
+                "rate_limited": is_rate_limited(exc)}
+    if not info:
+        return {"ok": False, "ticker": ticker, "info": {},
+                "error": "ไม่พบข้อมูลของ ticker นี้", "rate_limited": False}
     return {
         "ok": True,
         "ticker": ticker,

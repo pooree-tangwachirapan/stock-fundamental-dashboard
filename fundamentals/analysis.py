@@ -30,21 +30,59 @@ DEFAULTS = {
 }
 
 
-def base_fcf(stmts: dict, basis: str):
-    """Latest / 3-year average / TTM free cash flow, with graceful fallbacks."""
+def _fcf_options(stmts: dict) -> dict:
+    """Every base-FCF candidate, so a negative one can be recognised as a
+    cyclical artefact rather than evidence the company burns cash."""
     cf = stmts.get("cashflow", pd.DataFrame())
-    if basis == "ttm":
-        ttm = m.ttm(stmts.get("q_cashflow", pd.DataFrame()), m.FCF)
-        if ttm is not None:
-            return ttm, "TTM (4 ไตรมาสล่าสุด)"
-    if basis == "avg3":
-        series = m.row_series(cf, m.FCF)
-        if len(series) >= 3:
-            return float(series.iloc[-3:].mean()), "เฉลี่ย 3 ปี (ลดผลของวัฏจักร capex)"
+    series = m.row_series(cf, m.FCF)
+    options = {}
+    ttm = m.ttm(stmts.get("q_cashflow", pd.DataFrame()), m.FCF)
+    if ttm is not None:
+        options["ttm"] = (ttm, "TTM (4 ไตรมาสล่าสุด)")
+    if len(series) >= 3:
+        options["avg3"] = (float(series.iloc[-3:].mean()), "เฉลี่ย 3 ปี (ลดผลของวัฏจักร capex)")
     latest = m.get_fcf(cf)
     if latest is not None:
-        return latest, "ปีล่าสุด"
-    return None, "ไม่มีข้อมูล"
+        options["latest"] = (latest, "ปีล่าสุด")
+    return options
+
+
+def base_fcf(stmts: dict, basis: str):
+    """Chosen basis, unless it is non-positive while another one clearly is not.
+
+    Micron's three-year average free cash flow is negative (3.1B, -6.1B, 0.1B,
+    1.7B across the memory cycle) while its trailing twelve months is +26B.
+    Taking the average at face value would route a cash-generating company into
+    the loss-maker model and print a fair value 93% below the market price. The
+    switch is made explicit rather than silent, because for a cyclical the gap
+    between the two numbers is itself the finding.
+    """
+    options = _fcf_options(stmts)
+    if not options:
+        return None, "ไม่มีข้อมูล", None
+
+    chosen = options.get(basis)
+    if chosen and chosen[0] > 0:
+        return chosen[0], chosen[1], None
+
+    positive = [(k, v) for k, v in options.items() if v[0] > 0]
+    if chosen and not positive:
+        return chosen[0], chosen[1], None      # genuinely cash-burning
+    if not positive:
+        first = next(iter(options.values()))
+        return first[0], first[1], None
+
+    order = ["ttm", "latest", "avg3"]
+    key = next((k for k in order if k in dict(positive)), positive[0][0])
+    value, label = options[key]
+    note = None
+    if chosen:
+        note = (f"ฐานที่เลือกไว้ ({chosen[1]}) ให้ FCF ติดลบ {chosen[0]:,.0f} "
+                f"ซึ่งเกิดจากวัฏจักรการลงทุน ไม่ใช่เพราะกิจการขาดทุน "
+                f"ระบบจึงเปลี่ยนไปใช้ {label} ที่ {value:,.0f} แทน "
+                f"เพื่อไม่ให้เข้าโหมดบริษัทขาดทุนทั้งที่ยังสร้างเงินสดได้ "
+                f"— เลือกฐานเองได้ในแถบซ้าย")
+    return value, label + " (สลับอัตโนมัติ)", note
 
 
 GROWTH_CAP = 0.25   # no company compounds faster than this for a decade
@@ -119,7 +157,8 @@ def analyse(bundle: dict, assumptions: dict | None = None) -> dict:
                                   cfg["erp"], cfg["wacc_override"], basis)
     wacc = wacc_info["wacc"]
 
-    fcf0, fcf_basis_label = base_fcf(stmts, cfg["fcf_basis"])
+    fcf0, fcf_basis_label, fcf_note = base_fcf(stmts, cfg["fcf_basis"])
+    fcf_options = _fcf_options(stmts)
     growth_info = default_growth(stmts, analyst)
     g1, g1_source = growth_info["growth"], growth_info["source"]
     if cfg["growth_override"] is not None:
@@ -234,7 +273,9 @@ def analyse(bundle: dict, assumptions: dict | None = None) -> dict:
         "flags": flags,
         "wacc": wacc_info,
         "dcf": {**dcf_result, "mode": dcf_mode, "base_fcf": fcf0,
-                "base_fcf_label": fcf_basis_label, "growth": g1,
+                "base_fcf_label": fcf_basis_label, "base_fcf_note": fcf_note,
+                "base_fcf_options": {k: v[0] for k, v in fcf_options.items()},
+                "growth": g1,
                 "growth_source": g1_source, "growth_info": growth_info,
                 "terminal_growth": g_term,
                 "fair_value": fair_value, "upside": upside,

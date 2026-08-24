@@ -8,6 +8,7 @@ Self-test across the four cases that break naive fundamental dashboards.
     KO    mature, leveraged, dividend payer
     O     a REIT - free cash flow overstates distributable cash
     SPY   an ETF - files no statements at all
+    MU    deep cyclical - three-year average FCF is negative while TTM is +26B
 
 Run:  python selftest.py [TICKER ...]
 """
@@ -20,7 +21,7 @@ warnings.filterwarnings("ignore")
 from fundamentals import analysis as an
 from fundamentals import datasource as ds
 
-DEFAULT = ["AAPL", "NVDA", "JPM", "RIVN", "KO", "O", "SPY"]
+DEFAULT = ["AAPL", "NVDA", "JPM", "RIVN", "KO", "O", "SPY", "MU"]
 
 
 def check(symbol: str) -> bool:
@@ -69,6 +70,11 @@ def check(symbol: str) -> bool:
         problems.append("DCF returned a non-positive fair value")
     if (dcf.get("base_fcf") or 0) <= 0 and dcf["mode"] == "standard":
         problems.append("standard DCF ran on a non-positive base FCF")
+    # A company with any positive FCF basis must not be routed to the
+    # loss-maker model just because the selected basis averaged below zero.
+    options = dcf.get("base_fcf_options") or {}
+    if dcf["mode"] == "revenue_path" and any(v > 0 for v in options.values()):
+        problems.append(f"used the loss-maker model despite a positive FCF basis: {options}")
     if health["score"] is not None and not 0 <= health["score"] <= 100:
         problems.append(f"health score out of range: {health['score']}")
     for flag in a["flags"]:

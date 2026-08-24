@@ -190,9 +190,26 @@ with st.spinner(f"กำลังดึงข้อมูล {ticker} ..."):
     bundle = ds.load_all(ticker)
 
 if not bundle.get("ok"):
-    st.error(f"ดึงข้อมูล {ticker} ไม่สำเร็จ — {bundle.get('error')}")
-    st.caption("ตรวจว่าพิมพ์ชื่อย่อถูกต้อง หรือ Yahoo Finance อาจจำกัดการเรียกชั่วคราว "
-               "ลองกดล้างแคชแล้วรอสักครู่")
+    if bundle.get("rate_limited"):
+        st.warning(f"⏳ Yahoo Finance จำกัดการเรียกข้อมูลชั่วคราว จึงยังโหลด **{ticker}** ไม่ได้")
+        st.markdown(
+            "Yahoo จำกัดจำนวนการเรียกต่อหนึ่งหมายเลข IP และแอปนี้ทำงานบน Streamlit Cloud "
+            "ซึ่งใช้ IP ร่วมกับแอปอื่นจำนวนมาก โควตาจึงหมดเร็วกว่าตอนรันในเครื่องตัวเอง "
+            "ปกติจะคลายตัวเองภายในไม่กี่นาที")
+        st.markdown("**สิ่งที่ทำได้ตอนนี้**")
+        st.markdown("- กดปุ่มด้านล่างเพื่อลองใหม่ (ระบบจะไม่จำผลที่ล้มเหลวไว้ จึงเรียกใหม่จริง)")
+        st.markdown("- หรือรอสัก 1–2 นาทีแล้วลองอีกครั้ง")
+        st.markdown("- หุ้นที่เคยโหลดสำเร็จแล้วยังเปิดดูได้ตามปกติ เพราะข้อมูลถูกเก็บไว้ในแคช")
+        col_a, col_b = st.columns([1, 3])
+        with col_a:
+            if st.button("🔄 ลองใหม่", width="stretch"):
+                st.rerun()
+        st.caption("อย่าเพิ่งกด 'ล้างแคช' ตอนโดนจำกัด — การล้างแคชจะบังคับให้ดึงข้อมูลใหม่ทั้งหมด "
+                   "ซึ่งยิ่งทำให้ติดลิมิตหนักขึ้น")
+    else:
+        st.error(f"ดึงข้อมูล {ticker} ไม่สำเร็จ — {bundle.get('error')}")
+        st.caption("ตรวจว่าพิมพ์ชื่อย่อถูกต้อง (เครื่องมือนี้รองรับเฉพาะหุ้นสหรัฐ) "
+                   "เช่น AAPL, NVDA, MU")
     st.stop()
 
 if bundle["info"].get("quoteType", "").upper() in ("ETF", "MUTUALFUND", "INDEX",
@@ -621,6 +638,19 @@ with TABS[5]:
                        f"สลับไปโหมดประเมินจากเส้นทางรายได้ โดยสมมติว่าบริษัทไปถึง FCF margin "
                        f"{ASSUMPTIONS['target_fcf_margin']:.0%} ภายในปีที่ {ASSUMPTIONS['high_years']} "
                        f"ปรับค่านี้ได้ในแถบซ้าย")
+        if dcf.get("base_fcf_note"):
+            st.warning(dcf["base_fcf_note"])
+        options = dcf.get("base_fcf_options") or {}
+        if len(options) > 1:
+            spread = max(options.values()) - min(options.values())
+            scale = max(abs(v) for v in options.values()) or 1
+            if spread / scale > 0.5:
+                labels = {"ttm": "TTM", "avg3": "เฉลี่ย 3 ปี", "latest": "ปีล่าสุด"}
+                st.caption("FCF ตามแต่ละฐานต่างกันมาก — " +
+                           " · ".join(f'{labels.get(k, k)} {fmt.big(v, cur)}' for k, v in options.items()) +
+                           " · หุ้นวัฏจักรแบบนี้มูลค่าจะขยับตามฐานที่เลือกอย่างมีนัยสำคัญ "
+                           "ลองสลับฐานในแถบซ้ายเพื่อดูช่วงของมูลค่า แทนที่จะเชื่อตัวเลขเดียว")
+
         gi = dcf.get("growth_info", {})
         if gi.get("capped"):
             st.info(f"การเติบโตที่คำนวณได้จริงคือ **{gi['raw']:.1%}**/ปี แต่ถูกจำกัดไว้ที่ "
