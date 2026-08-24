@@ -28,8 +28,10 @@ from yfinance.exceptions import YFRateLimitError
 
 warnings.filterwarnings("ignore")
 
-TTL = 1800          # 30 min - fundamentals only change quarterly
-PRICE_TTL = 300     # 5 min  - prices move
+# Statements change quarterly, so a short TTL buys nothing and spends requests
+# against Yahoo's per-IP limit. Prices are kept short.
+TTL = 21600         # 6 hours - fundamentals only change quarterly
+PRICE_TTL = 900     # 15 min  - prices move
 
 DEFAULT_SEC_UA = "stock-fundamental-dashboard/1.0 (contact@example.com)"
 
@@ -122,7 +124,7 @@ def _df(obj) -> pd.DataFrame:
 # yfinance
 # --------------------------------------------------------------
 
-@st.cache_data(ttl=TTL, show_spinner=False)
+@st.cache_data(ttl=TTL, show_spinner=False, persist="disk")
 def get_info(ticker: str) -> dict:
     """Company profile + snapshot ratios. Empty dict means the ticker is bad.
 
@@ -138,7 +140,7 @@ def get_info(ticker: str) -> dict:
     return info
 
 
-@st.cache_data(ttl=TTL, show_spinner=False)
+@st.cache_data(ttl=TTL, show_spinner=False, persist="disk")
 def get_statements(ticker: str) -> dict:
     """Annual + quarterly statements, newest period always in column 0."""
     out = {}
@@ -173,7 +175,7 @@ def get_price_history(ticker: str, period: str = "5y") -> pd.DataFrame:
         return pd.DataFrame()
 
 
-@st.cache_data(ttl=TTL, show_spinner=False)
+@st.cache_data(ttl=TTL, show_spinner=False, persist="disk")
 def get_holders(ticker: str) -> dict:
     """Ownership tables. Any of these can legitimately come back empty."""
     out = {}
@@ -189,7 +191,7 @@ def get_holders(ticker: str) -> dict:
     return out
 
 
-@st.cache_data(ttl=TTL, show_spinner=False)
+@st.cache_data(ttl=TTL, show_spinner=False, persist="disk")
 def get_analyst(ticker: str) -> dict:
     """Price targets and forward estimates."""
     out = {"targets": {}, "earnings_estimate": pd.DataFrame(),
@@ -253,7 +255,7 @@ def get_risk_free_rate() -> float:
 # SEC EDGAR
 # --------------------------------------------------------------
 
-@st.cache_data(ttl=86400, show_spinner=False)
+@st.cache_data(ttl=86400, show_spinner=False, persist="disk")
 def get_sec_ticker_map() -> dict:
     """{TICKER: {cik, title}} for every SEC registrant - powers autocomplete."""
     try:
@@ -268,7 +270,7 @@ def get_sec_ticker_map() -> dict:
         return {}
 
 
-@st.cache_data(ttl=86400, show_spinner=False)
+@st.cache_data(ttl=86400, show_spinner=False, persist="disk")
 def get_sec_profile(ticker: str) -> dict:
     """SIC description, exchange listing and links to the filings that matter."""
     blank = {"available": False, "filings": [], "sic": "", "name": "", "cik": ""}
@@ -355,7 +357,7 @@ def load_all(ticker: str) -> dict:
 # Earnings calendar and estimate revisions
 # --------------------------------------------------------------
 
-@st.cache_data(ttl=TTL, show_spinner=False)
+@st.cache_data(ttl=TTL, show_spinner=False, persist="disk")
 def get_earnings(ticker: str) -> dict:
     """Next report date, consensus for that quarter, and estimate revisions.
 
@@ -491,7 +493,7 @@ def form4_query_name(holder: str) -> str:
     return " ".join(words[:3])
 
 
-@st.cache_data(ttl=86400, show_spinner=False)
+@st.cache_data(ttl=86400, show_spinner=False, persist="disk")
 def _fts_form4(issuer_cik: str, holder_query: str, limit: int = 40) -> list:
     """Form 4 filings for ONE issuer that mention this holder.
 
@@ -527,7 +529,7 @@ def _fts_form4(issuer_cik: str, holder_query: str, limit: int = 40) -> list:
     return rows
 
 
-@st.cache_data(ttl=86400, show_spinner=False)
+@st.cache_data(ttl=86400, show_spinner=False, persist="disk")
 def _parse_form4(issuer_cik: str, accession: str, document: str) -> dict:
     """Owners, their relationship flags, and every non-derivative transaction."""
     url = (f"https://www.sec.gov/Archives/edgar/data/{int(issuer_cik)}/"
@@ -570,7 +572,7 @@ def _parse_form4(issuer_cik: str, accession: str, document: str) -> dict:
     return {"owners": owners, "transactions": transactions, "url": url}
 
 
-@st.cache_data(ttl=86400, show_spinner=False)
+@st.cache_data(ttl=86400, show_spinner=False, persist="disk")
 def get_institutional_form4(ticker: str, holders: tuple, max_filings: int = 30) -> dict:
     """Real transaction prices for institutions that crossed 10% ownership.
 
