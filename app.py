@@ -190,7 +190,13 @@ with st.spinner(f"กำลังดึงข้อมูล {ticker} ..."):
     bundle = ds.load_all(ticker)
 
 if not bundle.get("ok"):
-    if bundle.get("rate_limited"):
+    # Read the message as well as the flag: during a deploy the entry script can
+    # run against the previous datasource module, which sets no flag, and the
+    # user would then be told to check their spelling for a rate-limit error.
+    _err = str(bundle.get("error") or "").lower()
+    _rate_limited = bool(bundle.get("rate_limited")) or any(
+        marker in _err for marker in ("ratelimit", "too many requests", "429"))
+    if _rate_limited:
         st.warning(f"⏳ Yahoo Finance จำกัดการเรียกข้อมูลชั่วคราว จึงยังโหลด **{ticker}** ไม่ได้")
         st.markdown(
             "Yahoo จำกัดจำนวนการเรียกต่อหนึ่งหมายเลข IP และแอปนี้ทำงานบน Streamlit Cloud "
